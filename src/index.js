@@ -26,6 +26,8 @@ const {
   publicName,
   snapshotFilename
 } = require("./camera-meta");
+const { loadDetectionEvents } = require("./events-source");
+const { eventsDocument, cameraEventsDrawer } = require("./events-page");
 
 function escapeHtml(value) {
   return String(value)
@@ -311,6 +313,39 @@ async function main() {
 
   let lastCredentialAcceptedAt = null;
 
+  app.get("/events-client.js", (req, res) => {
+    res.type("application/javascript");
+    res.sendFile(path.join(__dirname, "events-client.js"));
+  });
+
+  app.get("/api/events", async (req, res) => {
+    if (!config.enableSecurityView) {
+      return res.status(404).json({ error: "not found" });
+    }
+    try {
+      const body = await loadDetectionEvents(config.eventsUrl, {
+        camera: req.query.camera,
+        hours: req.query.hours
+      });
+      return res.json(body);
+    } catch {
+      return res.status(502).json({ configured: true, error: "unavailable", events: [] });
+    }
+  });
+
+  app.get("/events", (req, res) => {
+    if (!config.enableSecurityView) {
+      return res.status(404).send("Not found");
+    }
+    res.setHeader("content-type", "text/html; charset=utf-8");
+    return res.send(
+      eventsDocument({
+        configured: Boolean(config.eventsUrl),
+        cameras: config.cameras.map((camera) => ({ id: camera.id, name: camera.name }))
+      })
+    );
+  });
+
   app.get("/healthz", (req, res) => {
     // Always 200 so a dead camera never restarts the pod; read the body for camera state.
     res.json(healthSummary());
@@ -374,7 +409,7 @@ async function main() {
         <tbody>${rows}</tbody>
       </table>
     </div>
-    <p><a href="/security">Security view</a> · <a href="/healthz">JSON</a></p>
+    <p><a href="/security">Security view</a> · <a href="/events">Events</a> · <a href="/healthz">JSON</a></p>
   </body>
 </html>`);
   });
@@ -516,6 +551,7 @@ async function main() {
           <p>Local security wall, single-camera viewers, and Google-facing stream proxy on one surface. Use the security wall to refresh expired Vivint camera URLs without editing settings.json manually.</p>
           <div class="actions">
             <a class="accent" href="/security">Open Security View</a>
+            <a href="/events">Events</a>
             <a href="/google/setup">Google Setup</a>
           </div>
         </div>
@@ -623,6 +659,7 @@ async function main() {
         </div>
         <video id="video" controls autoplay muted playsinline></video>
       </section>
+      ${config.enableSecurityView ? cameraEventsDrawer({ configured: Boolean(config.eventsUrl), cameraId: camera.id }) : ""}
     </main>
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
     <script>
@@ -1166,6 +1203,7 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
     <div class="topbar">
       <strong>Security View</strong>
       <span><a href="/">Back</a></span>
+      <span><a href="/events">Events</a></span>
       <div class="control">
         <span class="label">Hover Audio</span>
         <input id="hoverAudio" type="checkbox" checked />

@@ -78,6 +78,16 @@ Security wall:
 
 `http://localhost:8080/security`
 
+Events:
+
+`http://localhost:8080/events`
+
+Set `EVENTS_URL` to an HTTP(S) JSON source of anonymous detection events
+(`camera`, `label`, `start`, `end`, `box`). The page lists them newest first
+under day headers, with an All chip and one chip per camera. Each camera page
+has the same list for that camera. Nothing is stored by this app. When
+`EVENTS_URL` is unset, the page says `events source not configured`.
+
 Google setup helper:
 
 `http://localhost:8080/google/setup`
