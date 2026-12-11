@@ -108,6 +108,7 @@ Features:
 - optional detection boxes and zoom-to-detection from a live JSON feed (off unless `DETECTION_URL` is set)
 - signal-loss overlay with automatic reconnect when the server comes back
 - Vivint URL refresh flow that rewrites `settings.json` and reloads streams in place
+- optional doorbell and Vivint motion feed at `GET /vivint-events` and `GET /vivint-events/stream` after that same in-app login. Each event is `camera`, `time`, and `type` (`doorbell_ring` or `vivint_motion`), plus `label`, `start`, and `end` so a detection timeline can merge it. The feed reports `not configured` until a session exists and does not store the OAuth refresh token. Set `VIVINT_EVENTS=0` to leave it off. If a stream token is set, pass it as `token` unless the caller is local or already signed in.
 
 ## Camera Config
 
