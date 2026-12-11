@@ -29,6 +29,7 @@ const {
 const { loadDetectionEvents } = require("./events-source");
 const { eventsDocument, cameraEventsDrawer } = require("./events-page");
 const { loadLiveDetections } = require("./detections-source");
+const { createVivintEventService, eventsEnabled } = require("./vivint-events");
 
 function escapeHtml(value) {
   return String(value)
@@ -173,6 +174,8 @@ async function main() {
   const streamManager = new StreamManager(config, log);
   const oauthStore = new OAuthStore(config);
   const googleSignIn = createGoogleSignIn({ config, logger: log });
+  const vivintEvents = createVivintEventService({ logger: log, enabled: eventsEnabled() });
+  const vivintEventStreams = new Set();
   const pendingVivintRefreshes = new Map();
   await streamManager.init();
 
@@ -297,6 +300,7 @@ async function main() {
       signInRequired: googleSignIn.enabled,
       googleHomeRoutes: config.googleHomeRoutesEnabled,
       googleOAuthConfigured: config.googleHomeRoutesEnabled ? oauthStore.isConfigured() : false,
+      vivintEvents: vivintEvents.snapshot().status,
       camerasLive: live,
       camerasTotal: cameras.length,
       credential: {
@@ -368,6 +372,64 @@ async function main() {
     return res.json(body);
   });
 
+  function allowVivintEvents(req) {
+    if (googleSignIn.enabled || isLoopbackAddress(req.ip) || !config.streamToken) {
+      return true;
+    }
+    return req.query.token === config.streamToken;
+  }
+
+  function vivintEventsQuery(req) {
+    return { hours: req.query.hours, camera: req.query.camera };
+  }
+
+  app.get("/vivint-events", (req, res) => {
+    if (!allowVivintEvents(req)) {
+      return res.status(401).json({ error: "invalid_token" });
+    }
+    res.setHeader("Cache-Control", "no-store");
+    return res.json(vivintEvents.snapshot(vivintEventsQuery(req)));
+  });
+
+  app.get("/vivint-events/stream", (req, res) => {
+    if (!allowVivintEvents(req)) {
+      return res.status(401).json({ error: "invalid_token" });
+    }
+    const snapshot = vivintEvents.snapshot(vivintEventsQuery(req));
+    res.setHeader("content-type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    res.write(`data: ${JSON.stringify({ configured: snapshot.configured, status: snapshot.status })}\n\n`);
+    if (!snapshot.configured) {
+      return res.end();
+    }
+    const unsubscribe = vivintEvents.subscribe((events) => {
+      for (const event of events) {
+        res.write(`data: ${JSON.stringify(event)}\n\n`);
+      }
+    });
+    const ping = setInterval(() => {
+      res.write(": ping\n\n");
+    }, 15000);
+    vivintEventStreams.add(res);
+    req.on("close", () => {
+      clearInterval(ping);
+      unsubscribe();
+      vivintEventStreams.delete(res);
+    });
+    return undefined;
+  });
+
+  async function rememberVivintSession(client) {
+    try {
+      const started = await vivintEvents.attachClient(client);
+      if (started) {
+        log.info("Vivint realtime events are on");
+      }
+    } catch {
+      log.warn("Vivint realtime events stayed unavailable");
+    }
+  }
+
   app.get("/health", (req, res) => {
     const summary = healthSummary();
     const when = (value) => (value ? escapeHtml(value.replace("T", " ").replace(/\..*$/, "Z")) : "-");
@@ -418,6 +480,7 @@ async function main() {
     <div class="card">
       <div>${summary.camerasLive} of ${summary.camerasTotal} cameras live. Mode ${escapeHtml(summary.appMode)}, keepalive ${summary.keepalive ? "on" : "off"}, sign-in ${summary.signInRequired ? "required" : "off"}.</div>
       <div>Panel credential: <strong class="${credential.needsRefresh ? "warn" : ""}">${escapeHtml(credential.state)}</strong>${credential.needsRefresh ? " - run the Vivint refresh" : ""}. Last accepted ${when(credential.lastAcceptedAt)}. Settings updated ${when(credential.settingsUpdatedAt)}.</div>
+      <div>Vivint events: ${escapeHtml(summary.vivintEvents)}</div>
       <div><small>${escapeHtml(credential.expiryNote)}</small></div>
     </div>
     <div class="table-wrap">
@@ -1986,6 +2049,7 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
           settingsDocument,
           freshCameras
         );
+        await rememberVivintSession(pending.client);
         return res.json(result);
       } catch (error) {
         if (error instanceof VivintMfaRequiredError) {
@@ -2017,6 +2081,7 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
       await client.connect();
       const freshCameras = await collectVivintCameraRecords(client);
       const result = await applyRefreshedCameraDocument(settingsDocument, freshCameras);
+      await rememberVivintSession(client);
       return res.json(result);
     } catch (error) {
       if (error instanceof VivintMfaRequiredError) {
@@ -2154,6 +2219,10 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
   function shutdown() {
     log.info("Shutting down...");
     fs.unwatchFile(config.settingsPath);
+    vivintEvents.stop();
+    for (const res of vivintEventStreams) {
+      res.end();
+    }
     streamManager.stopAll();
     httpsServer?.close();
     server.close(() => process.exit(0));
