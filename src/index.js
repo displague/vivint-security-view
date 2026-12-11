@@ -19,6 +19,13 @@ const {
   collectVivintCameraRecords,
   mergeCameraRecords
 } = require("./vivint-refresh");
+const {
+  formatOnline,
+  formatOptional,
+  latencyBadge,
+  publicName,
+  snapshotFilename
+} = require("./camera-meta");
 
 function escapeHtml(value) {
   return String(value)
@@ -260,7 +267,14 @@ async function main() {
 
   // The panel RTSP credential carries no expiry. It is judged by whether the panel accepts it.
   function healthSummary() {
-    const cameras = streamManager.health();
+    const cameras = streamManager.health().map((row) => {
+      const source = config.cameras.find((camera) => camera.id === row.id);
+      return {
+        ...row,
+        name: publicName(source || row),
+        tech: source?.tech || { ip: null, firmware: null, wifiSignal: null, online: null }
+      };
+    });
     const live = cameras.filter((camera) => camera.status === "live").length;
     const attempted = cameras.filter((camera) => camera.status !== "idle");
     const rejected = attempted.filter((camera) => camera.lastFailure === "auth_failed");
@@ -311,6 +325,10 @@ async function main() {
           <td>${escapeHtml(camera.id)}</td>
           <td>${escapeHtml(camera.name)}</td>
           <td><span class="badge">${escapeHtml(camera.status)}</span></td>
+          <td>${escapeHtml(formatOptional(camera.tech?.ip))}</td>
+          <td>${escapeHtml(formatOptional(camera.tech?.firmware))}</td>
+          <td>${escapeHtml(formatOptional(camera.tech?.wifiSignal))}</td>
+          <td>${escapeHtml(formatOnline(camera.tech?.online))}</td>
           <td>${when(camera.lastSegmentAt)}</td>
           <td>${escapeHtml(camera.lastFailure || "-")}<br><small>${when(camera.lastFailureAt)}</small></td>
           <td>${escapeHtml(String(camera.restarts))}</td>
@@ -332,7 +350,7 @@ async function main() {
       h1 { font-size: 1.3rem; }
       .card { background: #111923; border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; }
       .table-wrap { overflow-x: auto; }
-      table { border-collapse: collapse; width: 100%; min-width: 640px; }
+      table { border-collapse: collapse; width: 100%; min-width: 960px; }
       th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #22303f; vertical-align: top; }
       small { color: #8b98a5; }
       .badge { padding: 2px 8px; border-radius: 999px; background: #22303f; }
@@ -352,7 +370,7 @@ async function main() {
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>ID</th><th>Camera</th><th>State</th><th>Last segment</th><th>Last failure</th><th>Restarts</th><th>Next retry</th></tr></thead>
+        <thead><tr><th>ID</th><th>Camera</th><th>State</th><th>IP</th><th>Firmware</th><th>Wi-Fi</th><th>Online</th><th>Last segment</th><th>Last failure</th><th>Restarts</th><th>Next retry</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>
@@ -370,7 +388,7 @@ async function main() {
       .map(
         (camera) =>
           `<article class="camera-card">
-            <div class="camera-title">${escapeHtml(camera.name)}</div>
+            <div class="camera-title">${escapeHtml(publicName(camera))}</div>
             <div class="camera-meta">Camera ${escapeHtml(camera.id)}</div>
             <div class="camera-actions">
               <a href="/camera/${encodeURIComponent(camera.id)}">Open Camera</a>
@@ -522,13 +540,14 @@ async function main() {
       return res.status(404).send("Camera not found");
     }
     const streamUrl = buildStreamUrl(config, camera.id);
+    const label = publicName(camera);
     res.setHeader("content-type", "text/html; charset=utf-8");
     return res.end(`<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>${escapeHtml(camera.name)}</title>
+    <title>${escapeHtml(label)}</title>
     <style>
       :root {
         --bg: #0b0f14;
@@ -578,6 +597,14 @@ async function main() {
         background: #000;
         aspect-ratio: 16 / 9;
       }
+      button {
+        color: #dbe7f5;
+        background: #12314d;
+        border: 1px solid #2e5477;
+        border-radius: 8px;
+        padding: 10px 12px;
+        cursor: pointer;
+      }
     </style>
   </head>
   <body>
@@ -586,11 +613,12 @@ async function main() {
         <div>
           <a href="/">Home</a>
           <a href="/security">Security View</a>
+          <button id="snapshot" type="button">Snapshot</button>
         </div>
       </div>
       <section class="stage">
         <div class="meta">
-          <h1>${escapeHtml(camera.name)}</h1>
+          <h1>${escapeHtml(label)}</h1>
           <p>Camera ${escapeHtml(camera.id)}</p>
         </div>
         <video id="video" controls autoplay muted playsinline></video>
@@ -599,7 +627,32 @@ async function main() {
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
     <script>
       const streamUrl = ${JSON.stringify(streamUrl)};
+      const snapshotFilename = ${snapshotFilename.toString()};
       const video = document.getElementById("video");
+      document.getElementById("snapshot").addEventListener("click", () => {
+        const width = video.videoWidth;
+        const height = video.videoHeight;
+        if (!width || !height) {
+          return;
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        try {
+          canvas.getContext("2d").drawImage(video, 0, 0, width, height);
+          canvas.toBlob((blob) => {
+            if (!blob) {
+              return;
+            }
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = snapshotFilename(${JSON.stringify(camera.id)});
+            link.click();
+            URL.revokeObjectURL(url);
+          }, "image/jpeg", 0.92);
+        } catch (_error) {}
+      });
       if (window.Hls && Hls.isSupported()) {
         const hls = new Hls({
           lowLatencyMode: true,
@@ -893,13 +946,18 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
       return res.status(404).send("Security view disabled");
     }
 
-    const camerasJson = JSON.stringify(
-      config.cameras.map((camera) => ({
-        id: camera.id,
-        name: camera.name,
-        url: buildStreamUrl(config, camera.id)
-      }))
-    );
+    const viewerCameras = config.cameras.map((camera) => ({
+      id: camera.id,
+      name: publicName(camera),
+      url: buildStreamUrl(config, camera.id)
+    }));
+    const camerasJson = JSON.stringify(viewerCameras);
+    const filterChips = viewerCameras
+      .map(
+        (camera) =>
+          `<button type="button" class="chip" data-camera="${escapeHtml(camera.id)}">${escapeHtml(camera.name)}</button>`
+      )
+      .join("");
 
     res.setHeader("content-type", "text/html; charset=utf-8");
     res.end(`<!doctype html>
@@ -984,7 +1042,19 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
         font-size: 12px;
       }
       .latency { color: var(--muted); font-variant-numeric: tabular-nums; }
+      .latency.badge {
+        border-radius: 999px;
+        padding: 1px 7px;
+        background: #12314d;
+        font-size: 11px;
+        letter-spacing: 0.04em;
+      }
+      .latency.badge.lag { color: var(--warn); background: #3a2d12; }
       .live { color: var(--accent); }
+      .chips { display: inline-flex; gap: 6px; flex-wrap: wrap; max-width: 100%; }
+      .chip.active { background: var(--accent); color: #072013; border-color: transparent; }
+      .tile.filtered-out { display: none; }
+      .snap { font-size: 12px; }
       .meta {
         display: inline-flex;
         gap: 8px;
@@ -1117,6 +1187,11 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
           <option value="4">4</option>
         </select>
       </div>
+      <div class="control chips" id="cameraFilters">
+        <span class="label">Cameras</span>
+        <button type="button" class="chip active" data-camera="all">All</button>
+        ${filterChips}
+      </div>
       <div class="control">
         <button id="audioArmBtn">Enable Audio</button>
         <span id="audioStatus" class="label">click to allow unmute on hover</span>
@@ -1171,6 +1246,9 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
     <script>
       const cameras = ${camerasJson};
+      const latencyBadge = ${latencyBadge.toString()};
+      const snapshotFilename = ${snapshotFilename.toString()};
+      let cameraFilter = "all";
       const grid = document.getElementById("grid");
       const hoverAudioEl = document.getElementById("hoverAudio");
       const fillScreenEl = document.getElementById("fillScreen");
@@ -1279,7 +1357,8 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
           hls.on(Hls.Events.ERROR, (_e, data) => {
             if (data && data.fatal) {
               latencyEl.textContent = "error";
-              latencyEl.style.color = "var(--warn)";
+              latencyEl.classList.add("lag");
+              latencyEl.classList.remove("live");
             }
           });
           return hls;
@@ -1294,11 +1373,17 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
           const baseRate = Number(rateEl.value || "1");
           const hls = session.hls;
           if (!hls || typeof hls.latency !== "number") {
-            session.latencyEl.textContent = "live";
+            const badge = latencyBadge(null);
+            session.latencyEl.textContent = badge.text;
+            session.latencyEl.classList.toggle("lag", false);
+            session.latencyEl.classList.toggle("live", true);
             return;
           }
           const latency = hls.latency;
-          session.latencyEl.textContent = latency.toFixed(1) + "s";
+          const badge = latencyBadge(latency);
+          session.latencyEl.textContent = badge.text;
+          session.latencyEl.classList.toggle("lag", badge.lag);
+          session.latencyEl.classList.toggle("live", !badge.lag);
           if (!catchupEl.checked) {
             session.video.playbackRate = baseRate;
             return;
@@ -1339,7 +1424,8 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
         if (!Number.isFinite(count) || count <= 0) {
           return;
         }
-        const sorted = [...sessions].sort((a, b) => b.motionScore - a.motionScore);
+        const pool = sessions.filter((s) => !s.tile.classList.contains("filtered-out"));
+        const sorted = [...pool].sort((a, b) => b.motionScore - a.motionScore);
         const top = sorted.slice(0, count).map((s) => s.camera.id);
         const nextSet = new Set(top);
         const currentSet = new Set(focusOrder);
@@ -1352,11 +1438,43 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
         document.body.classList.add("focus");
 
         for (const s of sessions) {
-          const inTop = topIds.has(s.camera.id);
-          s.tile.classList.toggle("hidden", !inTop);
+          const filteredOut = s.tile.classList.contains("filtered-out");
+          const inTop = !filteredOut && topIds.has(s.camera.id);
+          s.tile.classList.toggle("hidden", !filteredOut && !inTop);
           s.tile.classList.toggle("focused", inTop);
           s.tile.style.order = inTop ? String(orderedIds.indexOf(s.camera.id)) : "";
         }
+      }
+
+      function applyCameraFilter() {
+        for (const s of sessions) {
+          s.tile.classList.toggle("filtered-out", cameraFilter !== "all" && s.camera.id !== cameraFilter);
+        }
+      }
+
+      function downloadSnapshot(video, cameraId) {
+        const width = video.videoWidth;
+        const height = video.videoHeight;
+        if (!width || !height) {
+          return;
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        try {
+          canvas.getContext("2d").drawImage(video, 0, 0, width, height);
+          canvas.toBlob((blob) => {
+            if (!blob) {
+              return;
+            }
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = snapshotFilename(cameraId);
+            link.click();
+            URL.revokeObjectURL(url);
+          }, "image/jpeg", 0.92);
+        } catch (_error) {}
       }
 
       function analyzeMotion(session) {
@@ -1456,9 +1574,10 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
           <div class="tile-head">
             <div>\${camera.name}</div>
             <div class="meta">
+              <button type="button" class="snap">Snapshot</button>
               <span class="motion">M 0.0</span>
               <span class="faces">F -</span>
-              <span class="latency live">live</span>
+              <span class="latency badge live">LIVE</span>
             </div>
           </div>
           <div class="video-wrap">
@@ -1474,6 +1593,11 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
         const latencyEl = tile.querySelector(".latency");
         const motionEl = tile.querySelector(".motion");
         const faceEl = tile.querySelector(".faces");
+        tile.querySelector(".snap").addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          downloadSnapshot(video, camera.id);
+        });
         const hls = attachStream(video, camera.url, latencyEl);
         const canvas = document.createElement("canvas");
         canvas.width = frameWidth;
@@ -1539,6 +1663,18 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
         document.body.classList.toggle("fill", fillScreenEl.checked);
       });
       focusModeEl.addEventListener("change", applyFocusMode);
+      document.getElementById("cameraFilters").addEventListener("click", (event) => {
+        const button = event.target.closest(".chip");
+        if (!button) {
+          return;
+        }
+        cameraFilter = button.dataset.camera || "all";
+        for (const chip of document.querySelectorAll("#cameraFilters .chip")) {
+          chip.classList.toggle("active", chip === button);
+        }
+        applyCameraFilter();
+        applyFocusMode();
+      });
       refreshVivintBtn.addEventListener("click", () => {
         mfaWrap.style.display = "none";
         vivintMfa.value = "";

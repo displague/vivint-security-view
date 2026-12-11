@@ -6,6 +6,7 @@
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
+    "test": "node --test",
     "dev": "node --watch src/index.js",
     "refresh:vivint": "node scripts/refresh_vivint_rtsp_urls.js",
     "release": "semantic-release",

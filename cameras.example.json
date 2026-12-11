@@ -3,6 +3,7 @@
     {
       "id": "front-door",
       "name": "Front Door",
+      "displayName": "Front porch",
       "rtspUrl": "rtsp://username:password@192.168.1.120:554/stream1"
     }
   ]
