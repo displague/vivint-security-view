@@ -105,6 +105,7 @@ Features:
 - snapshot button on each tile and the single-camera page (saved only in the browser)
 - live or lag badge on each tile, from the same lag the catch-up loop already measures
 - optional browser face detection with count and on-video face boxes (when FaceDetector API is supported)
+- optional detection boxes and zoom-to-detection from a live JSON feed (off unless `DETECTION_URL` is set)
 - signal-loss overlay with automatic reconnect when the server comes back
 - Vivint URL refresh flow that rewrites `settings.json` and reloads streams in place
 
@@ -158,6 +159,48 @@ For lower latency, defaults are tuned to:
 Encoder options:
 - `VIDEO_ENCODER=libx264` with `VIDEO_PRESET=veryfast` (default)
 - `VIDEO_ENCODER=h264_nvenc` with `VIDEO_PRESET=p4` (recommended on RTX GPUs)
+
+## Live detection boxes
+
+`DETECTION_URL` is an optional http(s) JSON feed. Leave it unset and both
+"Show detection boxes" and "Zoom in on detections" stay disabled, with the
+reason "detection source not configured". The browser polls `/api/detections`.
+The server does not store the feed. Boxes are class labels only.
+
+Camera ids in the feed must match this app's camera ids. A multi-camera
+document looks like:
+
+```json
+{
+  "cameras": [
+    {
+      "id": "cam-1",
+      "frame": { "width": 640, "height": 360 },
+      "objects": [
+        { "label": "person", "score": 0.91, "box": [0.2, 0.1, 0.5, 0.8] }
+      ]
+    }
+  ]
+}
+```
+
+A one-camera snapshot also works. Set `DETECTION_CAMERA_ID` to the camera
+it belongs to. `box` is `[x0, y0, x1, y1]`. Values from 0 to 1 are
+normalized. Larger values are pixels on `frame_size` (the detector frame,
+often the SD substream):
+
+```json
+{
+  "frame_size": [640, 360],
+  "detections": [
+    { "label": "person", "score": 0.91, "box": [128, 36, 320, 288] }
+  ]
+}
+```
+
+The wall maps those coordinates onto each tile, including its
+`object-fit: cover` crop. Zoom is a client-side transform that eases back
+when the box clears. The browser face-box toggle stays separate.
 
 ## Smart Home Endpoint
 

@@ -28,6 +28,7 @@ const {
 } = require("./camera-meta");
 const { loadDetectionEvents } = require("./events-source");
 const { eventsDocument, cameraEventsDrawer } = require("./events-page");
+const { loadLiveDetections } = require("./detections-source");
 
 function escapeHtml(value) {
   return String(value)
@@ -351,6 +352,22 @@ async function main() {
     res.json(healthSummary());
   });
 
+  app.get("/detections-client.js", (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.type("application/javascript");
+    res.sendFile(path.join(__dirname, "detections-client.js"));
+  });
+
+  app.get("/api/detections", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const body = await loadLiveDetections(config.detectionUrl, {
+      cameraId: config.detectionCameraId
+    });
+    const known = new Set(config.cameras.map((camera) => String(camera.id)));
+    body.cameras = (body.cameras || []).filter((camera) => known.has(camera.id));
+    return res.json(body);
+  });
+
   app.get("/health", (req, res) => {
     const summary = healthSummary();
     const when = (value) => (value ? escapeHtml(value.replace("T", " ").replace(/\..*$/, "Z")) : "-");
@@ -627,11 +644,44 @@ async function main() {
       }
       .meta h1 { margin: 0 0 6px; font-size: 24px; }
       .meta p { margin: 0; color: var(--muted); }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        align-items: center;
+      }
+      .control {
+        display: inline-flex;
+        gap: 8px;
+        align-items: center;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .video-wrap {
+        position: relative;
+        background: #000;
+        aspect-ratio: 16 / 9;
+        overflow: hidden;
+      }
+      .zoom-stage {
+        position: absolute;
+        inset: 0;
+        transform-origin: 0 0;
+        transition: transform 480ms ease;
+      }
       video {
         display: block;
         width: 100%;
+        height: 100%;
         background: #000;
-        aspect-ratio: 16 / 9;
+        object-fit: contain;
+      }
+      .det-overlay {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
       }
       button {
         color: #dbe7f5;
@@ -651,17 +701,34 @@ async function main() {
           <a href="/security">Security View</a>
           <button id="snapshot" type="button">Snapshot</button>
         </div>
+        <div class="controls">
+          <label class="control">
+            Show detection boxes
+            <input id="showBoxes" type="checkbox" ${config.detectionUrl ? "" : "disabled"} />
+          </label>
+          <label class="control">
+            Zoom in on detections
+            <input id="zoomDetections" type="checkbox" ${config.detectionUrl ? "" : "disabled"} />
+          </label>
+          <span id="detectionStatus">${config.detectionUrl ? "" : "detection source not configured"}</span>
+        </div>
       </div>
       <section class="stage">
         <div class="meta">
           <h1>${escapeHtml(label)}</h1>
           <p>Camera ${escapeHtml(camera.id)}</p>
         </div>
-        <video id="video" controls autoplay muted playsinline></video>
+        <div class="video-wrap">
+          <div class="zoom-stage">
+            <video id="video" controls autoplay muted playsinline></video>
+            <canvas id="detOverlay" class="det-overlay"></canvas>
+          </div>
+        </div>
       </section>
       ${config.enableSecurityView ? cameraEventsDrawer({ configured: Boolean(config.eventsUrl), cameraId: camera.id }) : ""}
     </main>
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
+    <script src="/detections-client.js"></script>
     <script>
       const streamUrl = ${JSON.stringify(streamUrl)};
       const snapshotFilename = ${snapshotFilename.toString()};
@@ -690,6 +757,7 @@ async function main() {
           }, "image/jpeg", 0.92);
         } catch (_error) {}
       });
+      const detCanvas = document.getElementById("detOverlay");
       if (window.Hls && Hls.isSupported()) {
         const hls = new Hls({
           lowLatencyMode: true,
@@ -700,6 +768,20 @@ async function main() {
         hls.attachMedia(video);
       } else {
         video.src = streamUrl;
+      }
+      if (window.DetectionView) {
+        DetectionView.watch([{
+          camera: { id: ${JSON.stringify(camera.id)} },
+          video,
+          zoomStage: document.querySelector(".zoom-stage"),
+          detCanvas,
+          detCtx: detCanvas.getContext("2d")
+        }], {
+          show: document.getElementById("showBoxes"),
+          zoom: document.getElementById("zoomDetections"),
+          status: document.getElementById("detectionStatus"),
+          fit: "contain"
+        });
       }
     </script>
   </body>
@@ -1120,7 +1202,14 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
         display: block;
         object-fit: cover;
       }
-      .face-overlay {
+      .zoom-stage {
+        position: absolute;
+        inset: 0;
+        transform-origin: 0 0;
+        transition: transform 480ms ease;
+      }
+      .face-overlay,
+      .det-overlay {
         position: absolute;
         inset: 0;
         width: 100%;
@@ -1217,6 +1306,15 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
         <input id="facedetect" type="checkbox" />
       </div>
       <div class="control">
+        <span class="label">Show detection boxes</span>
+        <input id="showBoxes" type="checkbox" ${config.detectionUrl ? "" : "disabled"} title="${config.detectionUrl ? "Class labels from the detection feed" : "detection source not configured"}" />
+      </div>
+      <div class="control">
+        <span class="label">Zoom in on detections</span>
+        <input id="zoomDetections" type="checkbox" ${config.detectionUrl ? "" : "disabled"} title="${config.detectionUrl ? "Crop to the current detection" : "detection source not configured"}" />
+      </div>
+      <span id="detectionStatus" class="label">${config.detectionUrl ? "" : "detection source not configured"}</span>
+      <div class="control">
         <span class="label">Focus View</span>
         <select id="focusMode">
           <option value="all">all</option>
@@ -1282,6 +1380,7 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
+    <script src="/detections-client.js"></script>
     <script>
       const cameras = ${camerasJson};
       const latencyBadge = ${latencyBadge.toString()};
@@ -1619,15 +1718,20 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
             </div>
           </div>
           <div class="video-wrap">
-            <video autoplay muted playsinline controls></video>
-            <canvas class="face-overlay"></canvas>
+            <div class="zoom-stage">
+              <video autoplay muted playsinline controls></video>
+              <canvas class="face-overlay"></canvas>
+              <canvas class="det-overlay"></canvas>
+            </div>
             <div class="hint">hover to unmute</div>
           </div>
         \`;
         grid.appendChild(tile);
 
         const video = tile.querySelector("video");
+        const zoomStage = tile.querySelector(".zoom-stage");
         const faceCanvas = tile.querySelector(".face-overlay");
+        const detCanvas = tile.querySelector(".det-overlay");
         const latencyEl = tile.querySelector(".latency");
         const motionEl = tile.querySelector(".motion");
         const faceEl = tile.querySelector(".faces");
@@ -1645,6 +1749,9 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
           tile,
           video,
           hls,
+          zoomStage,
+          detCanvas,
+          detCtx: detCanvas.getContext("2d"),
           latencyEl,
           motionEl,
           faceEl,
@@ -1811,6 +1918,15 @@ BASE_URL=${escapeHtml(publicBaseUrl)}</pre>
           location.reload();
         }
       }, 2000);
+
+      if (window.DetectionView) {
+        DetectionView.watch(sessions, {
+          show: document.getElementById("showBoxes"),
+          zoom: document.getElementById("zoomDetections"),
+          status: document.getElementById("detectionStatus"),
+          fit: "cover"
+        });
+      }
     </script>
   </body>
 </html>`);
