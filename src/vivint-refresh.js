@@ -4,6 +4,8 @@ const AUTH_ENDPOINT = "https://id.vivint.com";
 const API_ENDPOINT = "https://www.vivintsky.com/api";
 const CLIENT_ID = "ios";
 const REDIRECT_URI = "vivint://app/oauth_redirect";
+const { techFromDevice } = require("./camera-meta");
+
 const CAMERA_SKIP_DIRECT_TYPES = new Set(["alpha_cs6022_camera_device"]);
 
 class VivintMfaRequiredError extends Error {
@@ -149,13 +151,17 @@ function buildPanelRtsp(device, credentials, type, hd) {
 }
 
 function buildCameraRecord(systemId, panelId, partitionId, device, credentials) {
+  const tech = techFromDevice(device);
   return {
     system_id: systemId,
     panel_id: panelId,
     partition_id: partitionId,
     camera_name: device.n || `Camera ${device._id}`,
     camera_id: device._id,
-    camera_ip: device.caip || null,
+    camera_ip: tech.ip,
+    firmware_version: tech.firmware,
+    wifi_signal: tech.wifiSignal,
+    online: tech.online,
     direct_rtsp_hd: buildDirectRtsp(device, true),
     direct_rtsp_sd: buildDirectRtsp(device, false),
     internal_rtsp_hd: buildPanelRtsp(device, credentials, "internal", true),

@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const dotenv = require("dotenv");
+const { techFromRecord } = require("./camera-meta");
 
 dotenv.config();
 
@@ -64,12 +65,32 @@ function loadCameras() {
         "Each camera must include id, name, and rtspUrl fields in cameras.json."
       );
     }
-    return {
+    return viewerCamera({
       id: String(camera.id),
       name: String(camera.name),
-      rtspUrl: String(camera.rtspUrl)
-    };
+      rtspUrl: String(camera.rtspUrl),
+      displayName: camera.displayName,
+      display_name: camera.display_name,
+      camera_ip: camera.camera_ip,
+      ip: camera.ip,
+      firmware_version: camera.firmware_version,
+      firmware: camera.firmware,
+      wifi_signal: camera.wifi_signal,
+      wifiSignal: camera.wifiSignal,
+      online: camera.online
+    });
   });
+}
+
+function viewerCamera(camera) {
+  const displayName = String(camera.displayName || camera.display_name || "").trim();
+  return {
+    id: String(camera.id),
+    name: String(camera.name),
+    rtspUrl: String(camera.rtspUrl),
+    displayName,
+    tech: techFromRecord(camera)
+  };
 }
 
 function pickRtspUrl(camera, sourcePreference) {
@@ -110,11 +131,17 @@ function normalizeCamera(camera, sourceName, sourcePreference) {
     );
   }
 
-  return {
+  return viewerCamera({
     id: String(id),
     name: String(name),
-    rtspUrl: String(rtspUrl)
-  };
+    rtspUrl: String(rtspUrl),
+    displayName: camera.displayName,
+    display_name: camera.display_name,
+    camera_ip: camera.camera_ip,
+    firmware_version: camera.firmware_version,
+    wifi_signal: camera.wifi_signal,
+    online: camera.online
+  });
 }
 
 function loadSettingsJson(sourcePreference) {

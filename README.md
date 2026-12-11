@@ -91,6 +91,9 @@ Features:
 - auto catch-up mode for reduced live lag
 - fill-screen mode for larger feed area
 - focus view modes: `all`, `1`, `2`, `4` (top moving cameras)
+- per-camera filter chips plus All on the security wall
+- snapshot button on each tile and the single-camera page (saved only in the browser)
+- live or lag badge on each tile, from the same lag the catch-up loop already measures
 - optional browser face detection with count and on-video face boxes (when FaceDetector API is supported)
 - signal-loss overlay with automatic reconnect when the server comes back
 - Vivint URL refresh flow that rewrites `settings.json` and reloads streams in place
@@ -109,11 +112,14 @@ Fallback: `cameras.json` format:
     {
       "id": "front-door",
       "name": "Front Door",
+      "displayName": "Front porch",
       "rtspUrl": "rtsp://username:password@192.168.1.120:554/stream1"
     }
   ]
 }
 ```
+
+`displayName` (or `display_name` in `settings.json`) is a local label. A Vivint refresh does not replace it. The same refresh stores each camera's IP, firmware, Wi-Fi signal, and online flag when the panel reports them. `/health` shows those fields, and a dash when they are missing.
 
 Optional `settings.json` proxy fields:
 
