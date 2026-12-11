@@ -186,6 +186,8 @@ function loadConfig() {
   const googleAuthPass = process.env.GOOGLE_AUTH_PASS || "";
   const googleAgentUserId = process.env.GOOGLE_AGENT_USER_ID || "local-user";
   const enableSecurityView = parseBoolean(process.env.ENABLE_SECURITY_VIEW, true);
+  const detectionUrl = String(process.env.DETECTION_URL || "").trim();
+  const detectionCameraId = String(process.env.DETECTION_CAMERA_ID || "").trim();
   const enableRootIndex = parseBoolean(process.env.ENABLE_ROOT_INDEX, true);
   const appMode = process.env.APP_MODE || "hybrid";
   // lan: home network only. The Google Smart Home and OAuth bridge routes are not served.
@@ -215,6 +217,8 @@ function loadConfig() {
     googleAuthPass,
     googleAgentUserId,
     enableSecurityView,
+    detectionUrl,
+    detectionCameraId,
     enableRootIndex,
     appMode,
     googleHomeRoutesEnabled,
