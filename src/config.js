@@ -234,6 +234,7 @@ function loadConfig() {
       keyFile: process.env.TLS_KEY_FILE || "",
       port: parsePositiveInt(process.env.HTTPS_PORT, 8443)
     },
+    eventsUrl: String(process.env.EVENTS_URL || "").trim(),
     settingsPath: selectSettingsPath(),
     streamSourcePreference,
     streamRoot,
